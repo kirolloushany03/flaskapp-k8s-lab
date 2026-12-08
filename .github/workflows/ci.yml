@@ -1,0 +1,116 @@
+name: Build, Validate, and GitOps PR
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  # ------------------------------------------------------------------
+  # Stage 1: Validate (Runs on both Pull Requests and main branch)
+  # ------------------------------------------------------------------
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout App Repository
+        uses: actions/checkout@v4
+
+      - name: Lint Flask Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@v3.3.0
+        with:
+          dockerfile: flaskapp/Dockerfile
+
+      - name: Lint MySQL Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@v3.3.0
+        with:
+          dockerfile: mysql/Dockerfile
+
+      - name: Run Flask Unit Tests (pytest in python:3.6 container)
+        run: |
+          docker run --rm -v "${{ github.workspace }}/flaskapp:/app" -w /app python:3.6 \
+            sh -c "pip install --no-cache-dir -r requirements.txt pytest && pytest -v"
+
+  # ------------------------------------------------------------------
+  # Stage 2 & 3: Build & Publish (Builds on PRs; Pushes ONLY on main)
+  # ------------------------------------------------------------------
+  build-and-publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout App Repository
+        uses: actions/checkout@v4
+
+      - name: Generate immutable image tag (1.0.0-<short-sha>)
+        id: meta
+        run: |
+          SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-7)
+          echo "tag=1.0.0-${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Docker Hub (main branch only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push Flask image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./flaskapp
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: kirollous03/flask-app:${{ steps.meta.outputs.tag }}
+
+      - name: Build and push MySQL image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./mysql
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: kirollous03/mysql-db:${{ steps.meta.outputs.tag }}
+
+  # ------------------------------------------------------------------
+  # Stage 4: Deploy-GitOps (Opens PR on GitOps repo - ZERO kubectl!)
+  # ------------------------------------------------------------------
+  deploy-gitops:
+    needs: build-and-publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_TAG: ${{ needs.build-and-publish.outputs.image_tag }}
+      GH_TOKEN: ${{ secrets.GITOPS_PAT }}
+    steps:
+      - name: Clone GitOps repository
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/kirolloushany03/flaskapp-k8s-gitops.git" gitops-repo
+
+      - name: Update image tags in lab-values.yaml and open Pull Request
+        run: |
+          cd gitops-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          BRANCH="deploy/flaskapp-${IMAGE_TAG}"
+          git checkout -b "${BRANCH}"
+
+          yq -i ".image.tag = \"${IMAGE_TAG}\"" flaskapp/values/lab-values.yaml
+          yq -i ".image.tag = \"${IMAGE_TAG}\"" mysql/values/lab-values.yaml
+
+          git add flaskapp/values/lab-values.yaml mysql/values/lab-values.yaml
+          git commit -m "deploy(flaskapp): ${IMAGE_TAG}"
+          git push origin "${BRANCH}"
+
+          gh pr create \
+            --repo "kirolloushany03/flaskapp-k8s-gitops" \
+            --base main \
+            --head "${BRANCH}" \
+            --title "deploy(flaskapp): ${IMAGE_TAG}" \
+            --body "Automated GitOps PR from flaskapp-k8s-lab commit ${GITHUB_SHA}. Updates flask-app and mysql-db image tags to ${IMAGE_TAG}."
