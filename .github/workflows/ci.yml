@@ -8,6 +8,13 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ------------------------------------------------------------------
   # Stage 1: Validate (Runs on both Pull Requests and main branch)
@@ -18,6 +25,11 @@ jobs:
       - name: Checkout App Repository
         uses: actions/checkout@v4
 
+      - name: Lint Python Code (ruff)
+        uses: astral-sh/ruff-action@v4.1.0
+        with:
+          src: "flaskapp"
+
       - name: Lint Flask Dockerfile (hadolint)
         uses: hadolint/hadolint-action@v3.3.0
         with:
@@ -27,6 +39,15 @@ jobs:
         uses: hadolint/hadolint-action@v3.3.0
         with:
           dockerfile: mysql/Dockerfile
+
+      - name: Run Trivy Filesystem Security Scan (SCA & Secrets)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          format: "table"
+          exit-code: "0"
+          severity: "CRITICAL,HIGH"
 
       - name: Run Flask Unit Tests (pytest in python:3.6 container)
         run: |
@@ -76,6 +97,16 @@ jobs:
           platforms: linux/amd64
           push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           tags: kirollous03/mysql-db:${{ steps.meta.outputs.tag }}
+
+      - name: Run Trivy Container Vulnerability Scan (Flask image)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "kirollous03/flask-app:${{ steps.meta.outputs.tag }}"
+          format: "table"
+          exit-code: "0"
+          ignore-unfixed: true
+          severity: "CRITICAL,HIGH"
 
   # ------------------------------------------------------------------
   # Stage 4: Deploy-GitOps (Opens PR on GitOps repo - ZERO kubectl!)
