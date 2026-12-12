@@ -4,6 +4,7 @@ import sys
 from unittest.mock import MagicMock
 
 import pytest
+import app as flask_module  # noqa: E402
 
 # Allow importing app.py from the parent flaskapp/ directory
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
