@@ -8,7 +8,7 @@ import pytest
 # Allow importing app.py from the parent flaskapp/ directory
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-import app as flask_module  # noqa: E402
+import app as flask_module
 
 
 @pytest.fixture

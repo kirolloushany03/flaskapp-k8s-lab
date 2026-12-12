@@ -1,6 +1,7 @@
-from flask import Flask, render_template, json, request, redirect, session
-from flaskext.mysql import MySQL
 import os
+
+from flask import Flask, json, redirect, render_template, request, session
+from flaskext.mysql import MySQL
 
 app = Flask(__name__)
 
