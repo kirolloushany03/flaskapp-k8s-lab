@@ -2,6 +2,7 @@ import os
 
 from flask import Flask, json, redirect, render_template, request, session
 from flaskext.mysql import MySQL
+from otel import configure_otel
 
 app = Flask(__name__)
 
@@ -15,6 +16,7 @@ app.config['MYSQL_DATABASE_HOST'] = os.getenv('MYSQL_DATABASE_HOST')
 
 
 mysql.init_app(app)
+wishes_counter = configure_otel(app)
 
 # set a secret key for the session
 app.secret_key = 'why would I tell you my secret key?'
@@ -72,6 +74,7 @@ def validateLogin():
         if len(data) > 0:
             if data[0][3]==_password:
                 session['user'] = data[0][0]
+                app.logger.info("User logged in successfully: %s", _username)
                 return redirect('/userHome')
             else:
                 return render_template('error.html',error = 'Wrong Email address or Password')
@@ -115,6 +118,9 @@ def addWish():
  
             if len(data) == 0:
                 conn.commit()
+                if wishes_counter is not None:
+                    wishes_counter.add(1)
+                app.logger.info("Wish added by user_id=%s", _user)
                 return redirect('/userHome')
             else:
                 return render_template('error.html',error = 'An error occurred!')
