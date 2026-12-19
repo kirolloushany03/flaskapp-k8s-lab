@@ -53,9 +53,9 @@ jobs:
           exit-code: "0"
           severity: "CRITICAL,HIGH"
 
-      - name: Run Flask Unit Tests (pytest in python:3.6 container)
+      - name: Run Flask Unit Tests (pytest in python:3.11-slim container)
         run: |
-          docker run --rm -v "${{ github.workspace }}/flaskapp:/app" -w /app python:3.6 \
+          docker run --rm -v "${{ github.workspace }}/flaskapp:/app" -w /app python:3.11-slim \
             sh -c "pip install --no-cache-dir -r requirements.txt pytest && pytest -v"
 
   # ------------------------------------------------------------------
